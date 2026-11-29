@@ -30,6 +30,14 @@ typedef struct {
     uint32_t extra;
 } log_entry_t;   /* 16 байт без дополнения */
 
+/* Типы событий секундомера. */
+#define LOG_TYPE_SW_START 3U
+#define LOG_TYPE_SW_LAP   4U
+#define LOG_TYPE_SW_STOP  5U
+#define LOG_TYPE_SW_RESET 6U
+
+void logger_log_event(uint8_t type, uint32_t extra);
+
 void logger_init(void);
 
 int  logger_log_init(void);              /* стереть область и сбросить состояние */

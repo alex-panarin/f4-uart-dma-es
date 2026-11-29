@@ -19,6 +19,15 @@
 #include "rtc.h"
 #include "logger.h"
 #include <string.h>
+#include "stopwatch.h"
+
+#define CMD_SW_START   0x40U
+#define CMD_SW_STOP    0x41U
+#define CMD_SW_LAP     0x42U
+#define CMD_SW_RESET   0x43U
+#define CMD_SW_STATUS  0x44U
+#define CMD_SW_ARM     0x46U
+#define CMD_SW_DISARM  0x47U
 
 #define CMD_LOG_INIT   0x30U
 #define CMD_LOG_START  0x31U
@@ -662,6 +671,36 @@ static void handle_log_dump(const uint8_t *p, uint16_t len)
     reply_buf(CMD_LOG_DUMP | 0x80U, b, (uint16_t)(2U + got * 16U));
 }
 
+static void reply_sw_status(void)
+{
+    uint8_t b[16];
+    wr_u32(&b[0],  sw_running());
+    wr_u32(&b[4],  sw_elapsed_ms());
+    wr_u32(&b[8],  sw_lap_count());
+    wr_u32(&b[12], sw_start_epoch());
+    reply_buf(CMD_SW_STATUS | 0x80U, b, sizeof(b));
+}
+
+static void handle_sw_start(void)  { sw_start(); reply_sw_status(); }
+static void handle_sw_stop(void)   { sw_stop();  reply_sw_status(); }
+static void handle_sw_lap(void)    { sw_lap();   reply_sw_status(); }
+static void handle_sw_reset(void)  { sw_reset(); reply_sw_status(); }
+static void handle_sw_status(void) { reply_sw_status(); }
+
+static void handle_sw_arm(void)
+{
+    sw_arm();
+    uint8_t st = 0U;
+    reply_buf(CMD_SW_ARM | 0x80U, &st, 1U);
+}
+
+static void handle_sw_disarm(void)
+{
+    sw_disarm();
+    uint8_t st = 0U;
+    reply_buf(CMD_SW_DISARM | 0x80U, &st, 1U);
+}
+
 static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
 {
    switch (v->cmd)
@@ -703,6 +742,13 @@ static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
 	case CMD_LOG_FLUSH:  handle_log_flush();          break;
 	case CMD_LOG_EVENT:  handle_log_event(pl, v->len); break;
 	case CMD_LOG_DUMP:   handle_log_dump(pl, v->len);  break;
+    case CMD_SW_START:  handle_sw_start();  		   break;
+    case CMD_SW_STOP:   handle_sw_stop();   			break;
+    case CMD_SW_LAP:    handle_sw_lap();    			break;
+    case CMD_SW_RESET:  handle_sw_reset();  			break;
+    case CMD_SW_STATUS: handle_sw_status(); 			break;
+    case CMD_SW_ARM:    handle_sw_arm();    			break;
+    case CMD_SW_DISARM: handle_sw_disarm(); 			break;
 	default:
 		reply_buf((uint8_t)(v->cmd | 0x80U), (const uint8_t *)0, 0U);
 		break;
@@ -722,6 +768,7 @@ static void service_frames(void)
 	}
 }
 
+
 int main(void)
 {
 	clock_init();
@@ -735,6 +782,8 @@ int main(void)
 	power_init();
 	rtc_init();
 	logger_init();
+	btn_init();
+	sw_init();
 
 	uart_dma_puts("\r\n==UART DMA ES LOG clock 84 MHz ==\r\n");
 	uart_dma_puts("sysclk source: ");
@@ -761,10 +810,15 @@ int main(void)
         }
 
         service_frames();
-        if(logger_is_active())
+        if (logger_is_active())
         {
-        	logger_sleep_cycle();
-        	continue;
-        }
+			logger_sleep_cycle();
+			continue;
+		}
+
+        if (sw_is_auto()) {
+			stopwatch_sleep_cycle();
+			continue;
+		}
     }
 }

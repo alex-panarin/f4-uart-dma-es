@@ -256,3 +256,8 @@ uint32_t logger_dump(uint32_t start, log_entry_t *out, uint32_t max)
 
     return count;
 }
+
+void logger_log_event(uint8_t type, uint32_t extra)
+{
+    append_entry(type, extra);
+}
