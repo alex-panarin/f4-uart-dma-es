@@ -24,6 +24,7 @@ uint32_t power_sleep_ms(uint32_t ms);
 /* Stop до EXTI-пробуждения. Восстанавливает такты.
  * Возвращает такты DWT, накопленные за пробуждение (сам сон не считается). */
 uint32_t power_stop(void);
+uint32_t power_stop_ex(int drop_rx);
 
 typedef struct {
     uint32_t sleep_entries;

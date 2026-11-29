@@ -62,10 +62,14 @@
 #define BKUP_MAGIC   0x5A5A0022UL
 
 static rtc_stats_t g_rs;
+static volatile uint32_t g_rtc_wake = 0U;
 static uint32_t g_prs = 127U;      /* для пересчёта sub_ms */
 
 uint32_t rtc_source(void) { return g_rs.source; }
 const rtc_stats_t *rtc_stats(void) { return &g_rs; }
+
+uint32_t rtc_wake_flag(void)  { return g_rtc_wake; }
+void     rtc_clear_wake(void) { g_rtc_wake = 0U; }
 
 static void wpr_unlock(void)
 {
@@ -368,4 +372,5 @@ void RTC_WKUP_IRQHandler(void)
     RTC_ISR = (RTC_ISR & ~(ISR_WUTF | ISR_INIT));
     EXTI_PR = (1UL << 22);
     g_rs.wakeups++;
+    g_rtc_wake = 1U;
 }

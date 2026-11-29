@@ -125,19 +125,17 @@ uint32_t power_sleep_ms(uint32_t ms)
     return (t1 - t0);
 }
 
-
-uint32_t power_stop(void)
+uint32_t power_stop_ex(int drop_rx)
 {
     drain();
     g_pw.stop_entries++;
 
     uint32_t hits0 = g_exti_hits;
 
-    PWR_CR |= PWR_CR_CWUF;               /* сброс флага пробуждения */
-    PWR_CR &= ~PWR_CR_PDDS;              /* Stop, не Standby */
-    PWR_CR |= PWR_CR_LPDS;               /* регулятор в маломощном режиме */
-
-    EXTI_PR = (1UL << 10);               /* сброс отложенного запроса */
+    PWR_CR |= PWR_CR_CWUF;
+    PWR_CR &= ~PWR_CR_PDDS;
+    PWR_CR |= PWR_CR_LPDS;
+    EXTI_PR = (1UL << 10);
 
     SCB_SCR |= SCR_SLEEPDEEP;
 
@@ -145,7 +143,7 @@ uint32_t power_stop(void)
     __asm volatile ("dsb sy" ::: "memory");
     __asm volatile ("wfi");
     __asm volatile ("isb sy" ::: "memory");
-    uint32_t t1 = DWT_CYCCNT;            /* DWT в Stop не считает: это латентность */
+    uint32_t t1 = DWT_CYCCNT;
 
     SCB_SCR &= ~SCR_SLEEPDEEP;
     PWR_CR &= ~PWR_CR_LPDS;
@@ -155,18 +153,23 @@ uint32_t power_stop(void)
         g_pw.wake_exti++;
     }
 
-    /* Stop сбросил RCC на HSI: возвращаем 84 МГц и делители шин. */
     clock_init();
     g_pw.clock_restores++;
 
-    /* Мусор на линии во время сна: отбрасываем непрочитанное. */
-    uint32_t avail = uart_dma_available();
-    if (avail > 0U) {
-        uart_dma_drop(avail);
-        g_pw.rx_flushed += avail;
+    if (drop_rx) {
+        uint32_t avail = uart_dma_available();
+        if (avail > 0U) {
+            uart_dma_drop(avail);
+            g_pw.rx_flushed += avail;
+        }
     }
 
     return (t1 - t0);
+}
+
+uint32_t power_stop(void)
+{
+    return power_stop_ex(1);
 }
 
 /* ---------- ISR ---------- */

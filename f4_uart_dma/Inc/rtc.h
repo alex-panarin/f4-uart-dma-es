@@ -46,6 +46,8 @@ void     rtc_get(rtc_time_t *t);
 uint32_t rtc_epoch(const rtc_time_t *t);   /* секунд от 2000-01-01 00:00:00 */
 void     rtc_wait_rsf(void);
 void	 rtc_sync_tick(void);
+uint32_t rtc_wake_flag(void);
+void     rtc_clear_wake(void);
 
 int  rtc_wut_arm(uint32_t seconds);        /* 1..65536 */
 void rtc_wut_disarm(void);
