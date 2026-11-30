@@ -20,6 +20,11 @@
 #include "logger.h"
 #include <string.h>
 #include "stopwatch.h"
+#include "adc.h"
+
+#define CMD_ADC_READ  0x50U
+#define CMD_ADC_CAL   0x51U
+#define CMD_ADC_STATS 0x52U
 
 #define CMD_SW_START   0x40U
 #define CMD_SW_STOP    0x41U
@@ -701,28 +706,78 @@ static void handle_sw_disarm(void)
     reply_buf(CMD_SW_DISARM | 0x80U, &st, 1U);
 }
 
+static void handle_adc_read(const uint8_t *p, uint16_t len)
+{
+    uint8_t  ch = (len >= 1U) ? p[0] : (uint8_t)ADC_CH_VREFINT;
+    uint32_t n  = (len >= 2U) ? p[1] : 16U;
+
+    uint32_t vdda = adc_vdda_mv();       /* сначала узнаём VDDA */
+    uint32_t raw = 0U;
+    int rc = adc_read_raw(ch, n, &raw);
+    uint32_t mv = (rc == 0) ? adc_raw_to_mv(raw, ch) : 0U;
+
+    uint8_t b[16];
+    b[0] = (uint8_t)(raw & 0xFFU);
+    b[1] = (uint8_t)(raw >> 8);
+    b[2] = 0U;
+    b[3] = (rc == 0) ? 0U : 1U;
+    wr_u32(&b[4], mv);
+    wr_u32(&b[8], vdda);
+    b[12] = ch;
+    b[13] = (uint8_t)adc_stats()->cal_present;
+    b[14] = 0U;
+    b[15] = 0U;
+    reply_buf(CMD_ADC_READ | 0x80U, b, sizeof(b));
+}
+
+static void handle_adc_cal(const uint8_t *p, uint16_t len)
+{
+    uint32_t given = (len >= 4U) ? rd_u32(p) : 3300U;
+    int rc = adc_calibrate(given);
+
+    uint8_t b[16];
+    wr_u32(&b[0], adc_stats()->vrefint_mv);
+    wr_u32(&b[4], given);
+    wr_u32(&b[8], adc_vdda_mv());
+    wr_u32(&b[12], (rc == 0) ? 0U : 1U);
+    reply_buf(CMD_ADC_CAL | 0x80U, b, sizeof(b));
+}
+
+static void handle_adc_stats(void)
+{
+    uint8_t b[24];
+    const adc_stats_t *s = adc_stats();
+    wr_u32(&b[0],  s->conversions);
+    wr_u32(&b[4],  s->timeouts);
+    wr_u32(&b[8],  s->overruns);
+    wr_u32(&b[12], s->cal_present);
+    wr_u32(&b[16], s->vrefint_mv);
+    wr_u32(&b[20], s->last_vdda_mv);
+    reply_buf(CMD_ADC_STATS | 0x80U, b, sizeof(b));
+}
+
 static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
 {
    switch (v->cmd)
    {
-	case CMD_ECHO:     reply_view(CMD_ECHO | 0x80U, v); break;
+	case CMD_ECHO:     reply_view(CMD_ECHO | 0x80U, v);  break;
 	case CMD_STATS:    handle_stats();                   break;
 	case CMD_TXSTATS:  handle_txstats();                 break;
 	case CMD_RXSTATS:  handle_rxstats();                 break;
-	case CMD_STALL:    handle_stall(pl, v->len);          break;
+	case CMD_STALL:    handle_stall(pl, v->len);         break;
 	case CMD_SPISTATS: handle_spistats();                break;
-	case CMD_LOAD:     handle_load(pl, v->len);           break;
-	case CMD_FERASE:   handle_ferase(pl, v->len);         break;
-	case CMD_FWRITE:   handle_fwrite(pl, v->len);         break;
-	case CMD_FBENCH:   handle_fbench(pl, v->len);         break;
-	case CMD_FSESSION: handle_fsession(pl, v->len); 		 break;
-	case CMD_FPAGE:    handle_fpage(pl, v->len);    		 break;
+	case CMD_LOAD:     handle_load(pl, v->len);          break;
+	case CMD_FERASE:   handle_ferase(pl, v->len);        break;
+	case CMD_FWRITE:   handle_fwrite(pl, v->len);        break;
+	case CMD_FBENCH:   handle_fbench(pl, v->len);        break;
+	case CMD_FSESSION: handle_fsession(pl, v->len); 	 break;
+	case CMD_FPAGE:    handle_fpage(pl, v->len);    	 break;
 	case CMD_FSYNC:    handle_fsync();             		 break;
 	case CMD_FSTATUS:  handle_fstatus(); 				 break;
 	case CMD_SYSINFO:  handle_sysinfo(); 				 break;
 	case CMD_PING:     handle_ping(pl, v->len);  		 break;
 	case CMD_CLOCK_INFO: handle_clock_info();    		 break;
-	case CMD_SLEEP:    handle_sleep(pl, v->len);			 break;
+	case CMD_SLEEP:    handle_sleep(pl, v->len);		 break;
 	case CMD_STOP:     handle_stop();           		 break;
 	case CMD_PWRSTATS: handle_pwrstats();       		 break;
 	case CMD_RTC_SET:      handle_rtc_set(pl, v->len); 	 break;
@@ -735,20 +790,23 @@ static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
 		reply_buf(CMD_JEDEC | 0x80U, b, 4U);
 		break;
 	}
-	case CMD_LOG_INIT:   handle_log_init();           break;
-	case CMD_LOG_START:  handle_log_start(pl, v->len); break;
-	case CMD_LOG_STOP:   handle_log_stop();           break;
-	case CMD_LOG_STATUS: handle_log_status();         break;
-	case CMD_LOG_FLUSH:  handle_log_flush();          break;
-	case CMD_LOG_EVENT:  handle_log_event(pl, v->len); break;
-	case CMD_LOG_DUMP:   handle_log_dump(pl, v->len);  break;
-    case CMD_SW_START:  handle_sw_start();  		   break;
+	case CMD_LOG_INIT:   handle_log_init();           	break;
+	case CMD_LOG_START:  handle_log_start(pl, v->len); 	break;
+	case CMD_LOG_STOP:   handle_log_stop();           	break;
+	case CMD_LOG_STATUS: handle_log_status();         	break;
+	case CMD_LOG_FLUSH:  handle_log_flush();          	break;
+	case CMD_LOG_EVENT:  handle_log_event(pl, v->len); 	break;
+	case CMD_LOG_DUMP:   handle_log_dump(pl, v->len); 	break;
+    case CMD_SW_START:  handle_sw_start();  		   	break;
     case CMD_SW_STOP:   handle_sw_stop();   			break;
     case CMD_SW_LAP:    handle_sw_lap();    			break;
     case CMD_SW_RESET:  handle_sw_reset();  			break;
     case CMD_SW_STATUS: handle_sw_status(); 			break;
     case CMD_SW_ARM:    handle_sw_arm();    			break;
     case CMD_SW_DISARM: handle_sw_disarm(); 			break;
+    case CMD_ADC_READ:  handle_adc_read(pl, v->len); 	break;
+	case CMD_ADC_CAL:   handle_adc_cal(pl, v->len);  	break;
+	case CMD_ADC_STATS: handle_adc_stats();          	break;
 	default:
 		reply_buf((uint8_t)(v->cmd | 0x80U), (const uint8_t *)0, 0U);
 		break;
@@ -784,8 +842,9 @@ int main(void)
 	logger_init();
 	btn_init();
 	sw_init();
+	adc_init();
 
-	uart_dma_puts("\r\n==UART DMA ES LOG clock 84 MHz ==\r\n");
+	uart_dma_puts("\r\n==UART DMA ES LOG ADC clock 84 MHz ==\r\n");
 	uart_dma_puts("sysclk source: ");
 	uart_dma_putc('0' + (char)clock_sysclk_source());
 	uart_dma_puts("\r\n");
