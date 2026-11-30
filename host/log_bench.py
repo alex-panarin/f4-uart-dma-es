@@ -111,8 +111,16 @@ def mode_dump(s):
             e = r[1][2 + k * 16: 2 + (k + 1) * 16]
             epoch, sub, typ, flags, seq, extra = struct.unpack('<IHBBII', e)
             ts = datetime.fromtimestamp(EPOCH_2000 + epoch, tz=timezone.utc)
-            tname = {0: 'WAKE', 1: 'BOOT', 2: 'USER'}.get(typ, str(typ))
-            print(f'  seq={seq:5d} {tname:4s} {ts.strftime("%H:%M:%S")}.{sub:03d} extra={extra}')
+            tname = {0: 'WAKE', 1: 'BOOT', 2: 'USER', 3: 'SW_START', 4: 'SW_LAP',
+                5: 'SW_STOP', 6: 'SW_RESET', 7: 'TEMP'}.get(typ, str(typ))
+            if typ == 7:
+                cdeg = struct.unpack('<i', struct.pack('<I', extra))[0]
+                ex = f' T={cdeg / 100:.2f} °C'
+            elif typ in (4, 5):
+                ex = f' elapsed={fmt_ms(extra)}'
+            else:
+                ex = f' extra={extra}'
+            print(f'  seq={seq:5d} {tname:4s} {ts.strftime("%H:%M:%S")}.{sub:03d} {ex}')
         start += cnt
         total += cnt
         if cnt < 16:

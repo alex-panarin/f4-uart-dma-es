@@ -21,6 +21,13 @@
 #include <string.h>
 #include "stopwatch.h"
 #include "adc.h"
+#include "temp.h"
+
+#define CMD_TEMP_READ  0x57U
+#define CMD_TEMP_CAL1  0x58U
+#define CMD_TEMP_CAL2  0x59U
+#define CMD_TEMP_STATS 0x5AU
+#define CMD_TEMP_LOG   0x5BU
 
 #define CMD_ADC_READ  0x50U
 #define CMD_ADC_CAL   0x51U
@@ -818,6 +825,61 @@ static void handle_adc_sample_probe(void)
     reply_buf(CMD_ADC_SAMPLE_PROBE | 0x80U, b, sizeof(b));
 }
 
+static void reply_temp(int32_t cdeg, uint32_t raw, uint32_t mv, uint32_t err)
+{
+    uint8_t b[16];
+    wr_u32(&b[0],  (uint32_t)cdeg);
+    wr_u32(&b[4],  raw);
+    wr_u32(&b[8],  mv);
+    wr_u32(&b[12], (err == 0U) ? temp_state()->cal_mode : 0xFFFFFFFFU);
+    reply_buf(CMD_TEMP_READ | 0x80U, b, sizeof(b));
+}
+
+static void handle_temp_read(void)
+{
+    int32_t  t = 0;
+    uint32_t raw = 0U, mv = 0U;
+    int rc = temp_read(&t, &raw, &mv);
+    reply_temp(t, raw, mv, (rc == 0) ? 0U : 1U);
+}
+
+static void handle_temp_cal(uint8_t cmd, const uint8_t *p, uint16_t len)
+{
+    int32_t ref = (len >= 4U) ? (int32_t)rd_u32(p) : 2500;
+    int rc = (cmd == CMD_TEMP_CAL1) ? temp_cal1(ref) : temp_cal2(ref);
+
+    uint8_t b[16];
+    wr_u32(&b[0],  (rc == 0) ? 0U : 1U);
+    wr_u32(&b[4],  (uint32_t)temp_state()->offset_cdeg);
+    wr_u32(&b[8],  temp_state()->slope_uV);
+    wr_u32(&b[12], temp_state()->cal_mode);
+    reply_buf(cmd | 0x80U, b, sizeof(b));
+}
+
+static void handle_temp_stats(void)
+{
+    uint8_t b[24];
+    const temp_state_t *s = temp_state();
+    wr_u32(&b[0],  s->v25_uV);
+    wr_u32(&b[4],  s->slope_uV);
+    wr_u32(&b[8],  (uint32_t)s->offset_cdeg);
+    wr_u32(&b[12], s->cal_mode);
+    wr_u32(&b[16], s->reads);
+    wr_u32(&b[20], (uint32_t)s->p1_cdeg);
+    reply_buf(CMD_TEMP_STATS | 0x80U, b, sizeof(b));
+}
+
+static void handle_temp_log(void)
+{
+    int32_t  t = 0;
+    uint32_t raw = 0U, mv = 0U;
+    int rc = temp_read(&t, &raw, &mv);
+    if (rc == 0) {
+        logger_log_event(LOG_TYPE_TEMP, (uint32_t)t);
+    }
+    reply_temp(t, raw, mv, (rc == 0) ? 0U : 1U);
+}
+
 static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
 {
    switch (v->cmd)
@@ -873,6 +935,11 @@ static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
     case CMD_ADC_SAMPLE_STOP:  handle_adc_sample_stop();            break;
     case CMD_ADC_SAMPLE_GET:   handle_adc_sample_get();             break;
     case CMD_ADC_SAMPLE_PROBE: handle_adc_sample_probe(); break;
+    case CMD_TEMP_READ:  handle_temp_read(); break;
+    case CMD_TEMP_CAL1:  handle_temp_cal(CMD_TEMP_CAL1, pl, v->len); break;
+    case CMD_TEMP_CAL2:  handle_temp_cal(CMD_TEMP_CAL2, pl, v->len); break;
+    case CMD_TEMP_STATS: handle_temp_stats(); break;
+    case CMD_TEMP_LOG:   handle_temp_log(); break;
 	default:
 		reply_buf((uint8_t)(v->cmd | 0x80U), (const uint8_t *)0, 0U);
 		break;
@@ -909,6 +976,7 @@ int main(void)
 	btn_init();
 	sw_init();
 	adc_init();
+    temp_init();
 
 	uart_dma_puts("\r\n==UART DMA ES LOG ADC clock 84 MHz ==\r\n");
 	uart_dma_puts("sysclk source: ");

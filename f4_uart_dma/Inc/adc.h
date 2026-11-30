@@ -37,6 +37,8 @@ uint32_t adc_sample_latest_mv(uint32_t *vdda, uint32_t *ts, uint32_t *vbat);
 uint32_t adc_sample_ndtr(void);
 uint32_t adc_sample_rate(void);
 void adc_sample_poll(void);
+/* Сумма N отсчётов без деления — для передискретизации с сохранением дроби. */
+int adc_read_sum(uint8_t channel, uint32_t nsamples, uint32_t *sum_out);
 
 uint32_t adc_sample_dbg_sr(void);
 uint32_t adc_sample_dbg_tim_cnt(void);

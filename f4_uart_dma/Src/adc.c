@@ -340,17 +340,14 @@ void adc_init(void)
         g_adc.cal_present = 0U;
     }
 }
-
-int adc_read_raw(uint8_t channel, uint32_t nsamples, uint32_t *raw_out)
+int adc_read_sum(uint8_t channel, uint32_t nsamples, uint32_t *sum_out)
 {
-    if ((channel > 18U) || (raw_out == (void *)0)) {
+    if (g_sampling) {
         return -1;
     }
-
-    if (g_sampling) {
-        return -1;   /* АЦП занят сканированием с DMA */
+    if ((channel > 18U) || (sum_out == (void *)0)) {
+        return -1;
     }
-
     if (nsamples == 0U) {
         nsamples = 1U;
     }
@@ -359,18 +356,18 @@ int adc_read_raw(uint8_t channel, uint32_t nsamples, uint32_t *raw_out)
     }
 
     set_sampling(channel);
-    ADC1_SQR1 = 0UL;                         /* L=0 -> одна конверсия */
-    ADC1_SQR3 = channel;                     /* SQ1 */
+    ADC1_SQR1 = 0UL;
+    ADC1_SQR3 = channel;
 
     uint32_t acc = 0U;
     for (uint32_t i = 0U; i < nsamples; i++) {
-        ADC1_SR = 0UL;                       /* сброс EOC/OVR/STRT */
+        ADC1_SR = 0UL;
         ADC1_CR2 |= CR2_SWSTART;
 
         uint32_t t0 = DWT_CYCCNT;
         while (!(ADC1_SR & SR_EOC)) {
             if ((DWT_CYCCNT - t0) > MS_CYC(1U)) {
-                g_adc.timeouts++;            /* граница ожидания: 1 мс */
+                g_adc.timeouts++;
                 return -1;
             }
         }
@@ -378,14 +375,33 @@ int adc_read_raw(uint8_t channel, uint32_t nsamples, uint32_t *raw_out)
             g_adc.overruns++;
             ADC1_SR = 0UL;
         }
-
         acc += (ADC1_DR & 0xFFFU);
         g_adc.conversions++;
     }
 
-    *raw_out = acc / nsamples;
+    *sum_out = acc;
     return 0;
 }
+
+int adc_read_raw(uint8_t channel, uint32_t nsamples, uint32_t *raw_out)
+{
+    if (nsamples == 0U) {
+        nsamples = 1U;
+    }
+    if (nsamples > 64U) {
+        nsamples = 64U;
+    }
+    uint32_t sum = 0U;
+    int rc = adc_read_sum(channel, nsamples, &sum);
+    if (rc != 0) {
+        return rc;
+    }
+    if (raw_out) {
+        *raw_out = sum / nsamples;
+    }
+    return 0;
+}
+
 
 uint32_t adc_vdda_mv(void)
 {

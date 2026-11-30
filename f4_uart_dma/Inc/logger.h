@@ -35,6 +35,7 @@ typedef struct {
 #define LOG_TYPE_SW_LAP   4U
 #define LOG_TYPE_SW_STOP  5U
 #define LOG_TYPE_SW_RESET 6U
+#define LOG_TYPE_TEMP 7U
 
 void logger_log_event(uint8_t type, uint32_t extra);
 
