@@ -22,6 +22,7 @@ import serial
 
 SYNC = 0xA5
 CMD_ADC_READ, CMD_ADC_CAL, CMD_ADC_STATS = 0x50, 0x51, 0x52
+CMD_ADC_SAMPLE_START, CMD_ADC_SAMPLE_STOP, CMD_ADC_SAMPLE_GET = 0x53, 0x54, 0x55
 CH_NAME = {16: 'TS', 17: 'VREFINT', 18: 'VBAT/2'}
 
 
@@ -135,16 +136,79 @@ def mode_noise(s, ch):
             spread = max(vals) - min(vals)
             avg = sum(vals) / len(vals)
             print(f'n={n:3d}: среднее={avg:8.2f} разброс={spread:3d} LSB  {vals}')
+    
 
+def mode_sample(s, rate, seconds):
+    import time
+    r = call(s, CMD_ADC_SAMPLE_START, struct.pack('<I', rate))
+    if not r or r[1][0] != 0:
+        print('SAMPLE_START: отказ (диапазон 15..14000 Гц)')
+        return
+    time.sleep(0.2)
+
+    # первый срез
+    r0 = call(s, CMD_ADC_SAMPLE_GET)
+    if not r0 or len(r0[1]) < 4:
+        print('GET0: нет ответа')
+        return
+    c0 = struct.unpack('<I', r0[1][:4])[0]
+    t0 = time.time()
+
+    time.sleep(seconds)
+
+    # второй срез
+    r1 = call(s, CMD_ADC_SAMPLE_GET)
+    t1 = time.time()
+    if not r1 or len(r1[1]) < 32:
+        print('GET1: нет ответа или короткий ответ')
+        return
+    (n, vdda, ts, vbat, ndtr, rt, sr, timcnt,
+     tim_cr1, dma_cr, wraps, active) = struct.unpack('<12I', r1[1][:48])
+    c1 = n
+    dt = t1 - t0
+    measured = (c1 - c0) / dt if dt > 0 else 0.0
+
+    print(f'задано {rate} Гц, окно {seconds} с')
+    print(f'измерено: {measured:.1f} Гц  (отсчётов {c0} -> {c1})')
+    print(f'последний: VDDA={vdda} TS={ts} VBAT={vbat} мВ  NDTR={ndtr}')
+    print(f'DEBUG: SR={sr:#010x} TIM_CNT={timcnt} wraps={wraps} active={active}')
+    print(f'       TIM_CR1={tim_cr1:#010x} CEN={tim_cr1 & 1}  '
+          f'DMA_CR={dma_cr:#010x} EN={dma_cr & 1} TCIE={(dma_cr >> 2) & 1}')
+
+    call(s, CMD_ADC_SAMPLE_STOP)
+
+CMD_ADC_SAMPLE_PROBE = 0x56
+
+def mode_probe(s):
+    call(s, CMD_ADC_SAMPLE_START, struct.pack('<I', 1000))
+    import time; time.sleep(0.2)
+    r = call(s, CMD_ADC_SAMPLE_PROBE)
+    if not r or len(r[1]) < 64:
+        print('probe: нет ответа')
+        return
+    (apb1, ahb1, tcr1, tcr2, psc, arr, cnt_a, ndtr_a,
+     hisr, acr2, sqr1, asr, cnt_b, ndtr_b, wraps, active) = struct.unpack('<16I', r[1])
+    print(f'RCC_APB1ENR={apb1:#010x} TIM2EN={apb1 & 1}')
+    print(f'RCC_AHB1ENR={ahb1:#010x} DMA2EN={(ahb1 >> 22) & 1}')
+    print(f'TIM2: CR1={tcr1:#x} CR2={tcr2:#x} PSC={psc} ARR={arr}')
+    print(f'      CNT {cnt_a} -> {cnt_b} за 1 мс  (должно измениться)')
+    print(f'DMA : NDTR {ndtr_a} -> {ndtr_b}  HISR={hisr:#010x}')
+    print(f'      TEIF4={(hisr >> 3) & 1} FEIF4={hisr & 1} TCIF4={(hisr >> 5) & 1}')
+    print(f'ADC : CR2={acr2:#010x} SQR1={sqr1:#x} SR={asr:#x}')
+    print(f'      ADON={acr2 & 1} DMA={(acr2 >> 8) & 1} EXTEN={(acr2 >> 28) & 3} EXTSEL={(acr2 >> 24) & 15}')
+    print(f'wraps={wraps} active={active}')
+    call(s, CMD_ADC_SAMPLE_STOP)
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-p', '--port', required=True)
     ap.add_argument('-b', '--baud', type=int, default=460800)
-    ap.add_argument('mode', choices=['read', 'scan', 'cal', 'stats', 'noise'])
+    ap.add_argument('mode', choices=['read', 'scan', 'cal', 'stats', 'noise', 'sample', 'sample-stop', 'probe'])
     ap.add_argument('--ch', type=int, default=17)
     ap.add_argument('--n', type=int, default=16)
     ap.add_argument('--vdda', type=int, default=3300)
+    ap.add_argument('--rate', type=int, default=1000)
+    ap.add_argument('--seconds', type=int, default=2)
     a = ap.parse_args()
 
     s = serial.Serial(a.port, a.baud, timeout=0.05)
@@ -156,6 +220,13 @@ def main():
         mode_cal(s, a.vdda)
     elif a.mode == 'stats':
         mode_stats(s)
+    elif a.mode == 'sample':
+        mode_sample(s, a.rate, a.seconds)
+    elif a.mode == 'sample-stop':
+        r = call(s, CMD_ADC_SAMPLE_STOP)
+        print('stop:', struct.unpack('<II', r[1][:8]) if r else 'нет ответа')
+    elif a.mode == 'probe':
+        mode_probe(s)
     else:
         mode_noise(s, a.ch)
     s.close()

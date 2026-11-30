@@ -25,6 +25,27 @@
 #define ADC_VBAT_DIV       2U      /* мост на F4 делит на 2 */
 #define ADC_FULL_SCALE     4095U
 
+/* Периодическая выборка: скан [VREFINT, TS, VBAT] по таймеру через DMA. */
+#define ADC_NUM_CH       3U
+#define ADC_BUF_SAMPLES  128U
+
+int      adc_sample_start(uint32_t rate_hz);
+int      adc_sample_stop(void);
+uint32_t adc_sample_active(void);
+uint32_t adc_sample_count(void);
+uint32_t adc_sample_latest_mv(uint32_t *vdda, uint32_t *ts, uint32_t *vbat);
+uint32_t adc_sample_ndtr(void);
+uint32_t adc_sample_rate(void);
+void adc_sample_poll(void);
+
+uint32_t adc_sample_dbg_sr(void);
+uint32_t adc_sample_dbg_tim_cnt(void);
+uint32_t adc_sample_dbg_tim_cr1(void);
+uint32_t adc_sample_dbg_dma_cr(void);
+uint32_t adc_sample_dbg_wraps(void);
+uint32_t adc_sample_dbg_active(void);
+void adc_sample_probe(uint32_t out[16]);
+
 typedef struct {
     uint32_t conversions;
     uint32_t timeouts;

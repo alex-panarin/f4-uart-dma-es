@@ -25,6 +25,9 @@
 #define CMD_ADC_READ  0x50U
 #define CMD_ADC_CAL   0x51U
 #define CMD_ADC_STATS 0x52U
+#define CMD_ADC_SAMPLE_START 0x53U
+#define CMD_ADC_SAMPLE_STOP  0x54U
+#define CMD_ADC_SAMPLE_GET   0x55U
 
 #define CMD_SW_START   0x40U
 #define CMD_SW_STOP    0x41U
@@ -706,6 +709,52 @@ static void handle_sw_disarm(void)
     reply_buf(CMD_SW_DISARM | 0x80U, &st, 1U);
 }
 
+static void handle_adc_sample_start(const uint8_t *p, uint16_t len)
+{
+    if (logger_is_active()) {
+        logger_stop();
+    }
+    if (sw_is_auto()) {
+        sw_disarm();
+    }
+    uint32_t rate = (len >= 4U) ? rd_u32(p) : 1000U;
+    int rc = adc_sample_start(rate);
+    uint8_t b[8];
+    wr_u32(&b[0], (rc == 0) ? 0U : 1U);
+    wr_u32(&b[4], rate);
+    reply_buf(CMD_ADC_SAMPLE_START | 0x80U, b, sizeof(b));
+}
+
+static void handle_adc_sample_stop(void)
+{
+    adc_sample_stop();
+    uint8_t b[8];
+    wr_u32(&b[0], 0U);
+    wr_u32(&b[4], adc_sample_count());
+    reply_buf(CMD_ADC_SAMPLE_STOP | 0x80U, b, sizeof(b));
+}
+
+static void handle_adc_sample_get(void)
+{
+    uint32_t vdda = 0U, ts = 0U, vbat = 0U;
+    uint32_t n = adc_sample_latest_mv(&vdda, &ts, &vbat);
+
+    uint8_t b[48];
+    wr_u32(&b[0],  n);
+    wr_u32(&b[4],  vdda);
+    wr_u32(&b[8],  ts);
+    wr_u32(&b[12], vbat);
+    wr_u32(&b[16], adc_sample_ndtr());
+    wr_u32(&b[20], adc_sample_rate());
+    wr_u32(&b[24], adc_sample_dbg_sr());
+    wr_u32(&b[28], adc_sample_dbg_tim_cnt());
+    wr_u32(&b[32], adc_sample_dbg_tim_cr1());
+    wr_u32(&b[36], adc_sample_dbg_dma_cr());
+    wr_u32(&b[40], adc_sample_dbg_wraps());
+    wr_u32(&b[44], adc_sample_dbg_active());
+    reply_buf(CMD_ADC_SAMPLE_GET | 0x80U, b, sizeof(b));
+}
+
 static void handle_adc_read(const uint8_t *p, uint16_t len)
 {
     uint8_t  ch = (len >= 1U) ? p[0] : (uint8_t)ADC_CH_VREFINT;
@@ -754,6 +803,19 @@ static void handle_adc_stats(void)
     wr_u32(&b[16], s->vrefint_mv);
     wr_u32(&b[20], s->last_vdda_mv);
     reply_buf(CMD_ADC_STATS | 0x80U, b, sizeof(b));
+}
+
+#define CMD_ADC_SAMPLE_PROBE 0x56U
+
+static void handle_adc_sample_probe(void)
+{
+    uint32_t w[16];
+    adc_sample_probe(w);
+    uint8_t b[64];
+    for (uint32_t i = 0U; i < 16U; i++) {
+        wr_u32(&b[i * 4U], w[i]);
+    }
+    reply_buf(CMD_ADC_SAMPLE_PROBE | 0x80U, b, sizeof(b));
 }
 
 static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
@@ -807,6 +869,10 @@ static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
     case CMD_ADC_READ:  handle_adc_read(pl, v->len); 	break;
 	case CMD_ADC_CAL:   handle_adc_cal(pl, v->len);  	break;
 	case CMD_ADC_STATS: handle_adc_stats();          	break;
+    case CMD_ADC_SAMPLE_START: handle_adc_sample_start(pl, v->len); break;
+    case CMD_ADC_SAMPLE_STOP:  handle_adc_sample_stop();            break;
+    case CMD_ADC_SAMPLE_GET:   handle_adc_sample_get();             break;
+    case CMD_ADC_SAMPLE_PROBE: handle_adc_sample_probe(); break;
 	default:
 		reply_buf((uint8_t)(v->cmd | 0x80U), (const uint8_t *)0, 0U);
 		break;
@@ -852,6 +918,7 @@ int main(void)
     uart_dma_puts("\r\n== PROJECT#2 Stream-IO v0.18 ==\r\n");
 
     while (1) {
+    	adc_sample_poll();           /* учёт оборотов кольцевого буфера АЦП */
         /* Детектор обгона: до разбора кадров, каждый проход. */
         uart_dma_check_lap();
 

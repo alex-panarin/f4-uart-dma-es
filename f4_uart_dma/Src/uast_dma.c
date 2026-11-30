@@ -190,8 +190,8 @@ void uart_dma_init(uint32_t brr)
                               | DMA_CR_TCIE;
     DMA2_SxCR(DMA5_STREAM) |= DMA_CR_EN;
 
-    NVIC_ISER1 = (1UL << (USART1_IRQN - 32U));
-    NVIC_ISER2 = (1UL << (DMA2_STREAM5_IRQN - 64U));
+    NVIC_ISER1 |= (1UL << (USART1_IRQN - 32U));
+    NVIC_ISER2 |= (1UL << (DMA2_STREAM5_IRQN - 64U));
 }
 
 int uart_dma_getc(void)

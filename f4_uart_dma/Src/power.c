@@ -61,7 +61,7 @@ void power_init(void)
     EXTI_IMR  |= (1UL << 10);
     EXTI_PR    = (1UL << 10);
 
-    NVIC_ISER1 = (1UL << (EXTI15_10_IRQN - 32U));
+    NVIC_ISER1 |= (1UL << (EXTI15_10_IRQN - 32U));
 }
 
 /* Дренаж: дождаться опустошения TX и завершения SPI, с границей по времени. */
