@@ -79,7 +79,7 @@ void btn_init(void)
         EXTI_IMR  |= (1UL << pin);
 
         /* EXTI3 = IRQ9, EXTI4 = IRQ10 */
-        NVIC_ISER0 = (1UL << (6U + pin));
+        NVIC_ISER0 |= (1UL << (6U + pin));
     }
 }
 

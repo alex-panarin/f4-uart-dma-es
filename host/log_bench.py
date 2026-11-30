@@ -155,8 +155,17 @@ def main():
     s = serial.Serial(a.port, a.baud, timeout=0.05)
 
     if a.mode == 'init':
-        r = wake_call(s, CMD_LOG_INIT)
-        print(f'init: {"OK" if r and r[1][0] == 0 else "FAIL"}')
+        r = wake_call(s, CMD_LOG_INIT, timeout=20.0)
+        if not r:
+            print('init: нет ответа (таймаут)')
+        elif len(r[1]) >= 12:
+            st, sec, rc = struct.unpack('<3I', r[1][:12])
+            if st == 0:
+                print('init: OK')
+            else:
+                print(f'init: FAIL sector={sec} rc={rc}')
+        else:
+            print('init:', 'OK' if r[1][0] == 0 else 'FAIL')
     elif a.mode == 'start':
         r = wake_call(s, CMD_LOG_START, struct.pack('<II', a.period, a.count))
         print(f'start: {"OK" if r and r[1][0] == 0 else "FAIL"}')

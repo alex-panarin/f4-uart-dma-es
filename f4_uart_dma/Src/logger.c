@@ -2,7 +2,10 @@
 #include "rtc.h"
 #include "w25_dma.h"
 #include "power.h"
+#include "temp.h"
+#include "clock.h"
 
+#define DWT_CYCCNT (*(volatile uint32_t *)0xE0001004UL)
 /* Область журнала: 8 секторов по 4 КБ = 32 КБ = 2048 записей. */
 #define LOG_JOURNAL_BASE    0x110000UL
 #define LOG_JOURNAL_SECTORS 8U
@@ -24,12 +27,16 @@ typedef struct {
 
     log_entry_t buf[LOG_BUF_CAP];
     uint32_t buf_count;
-
+    uint32_t init_fail_sector;
+    uint32_t init_rc;
     uint32_t committed;     /* зафиксировано во флеше */
     uint32_t flash_addr;    /* следующий адрес записи */
     uint32_t flushes;
     uint32_t overflow;
     uint8_t  full;
+    uint8_t  temp_mode;
+    uint32_t last_temp;
+    uint64_t active_cycles;
 } log_state_t;
 
 static log_state_t g_log;
@@ -44,7 +51,17 @@ uint32_t logger_total_wakes(void) { return g_log.total_wakes; }
 uint32_t logger_flushes(void)     { return g_log.flushes; }
 uint32_t logger_overflow(void)    { return g_log.overflow; }
 uint32_t logger_full(void)        { return g_log.full; }
+uint32_t logger_temp_mode(void) { return g_log.temp_mode; }
+uint32_t logger_last_temp(void) { return g_log.last_temp; }
+uint32_t logger_period(void)    { return g_log.period; }
+uint32_t logger_remaining(void) { return g_log.remaining; }
+uint32_t logger_init_fail_sector(void) { return g_log.init_fail_sector; }
+uint32_t logger_init_rc(void)          { return g_log.init_rc; }
 
+uint32_t logger_active_ms(void)
+{
+    return (uint32_t)(g_log.active_cycles / (HCLK_HZ / 1000U));
+}
 /* ---------- служебное ---------- */
 
 static void logger_save_state(void)
@@ -111,11 +128,24 @@ void logger_init(void)
 
 int logger_log_init(void)
 {
+    g_log.init_fail_sector = 0xFFFFFFFFU;
+    g_log.init_rc          = 0U;
+
     for (uint32_t s = 0U; s < LOG_JOURNAL_SECTORS; s++) {
-        if (w25_sector_erase(LOG_JOURNAL_BASE + s * 4096U) != 0) {
+        int rc = -1;
+        for (uint32_t attempt = 0U; attempt < 3U; attempt++) {
+            rc = w25_sector_erase(LOG_JOURNAL_BASE + s * 4096U);
+            if (rc == 0) {
+                break;
+            }
+        }
+        if (rc != 0) {
+            g_log.init_fail_sector = s;
+            g_log.init_rc          = (uint32_t)rc;
             return -1;
         }
     }
+
     g_log.committed  = 0U;
     g_log.flash_addr = LOG_JOURNAL_BASE;
     g_log.buf_count  = 0U;
@@ -126,11 +156,20 @@ int logger_log_init(void)
 
 void logger_start(uint32_t period, uint32_t count)
 {
+	g_log.temp_mode = 0U;
     g_log.period       = period;
     g_log.remaining    = count;
     g_log.session_wakes = 0U;
     g_log.active       = 1U;
+    g_log.total_wakes   = 0U;
+    g_log.active_cycles = 0ULL;
     rtc_wut_arm(period);
+}
+
+void logger_start_temp(uint32_t period, uint32_t count)
+{
+    logger_start(period, count);
+    g_log.temp_mode = 1U;
 }
 
 void logger_stop(void)
@@ -197,6 +236,8 @@ void logger_flush(void)
 
 void logger_sleep_cycle(void)
 {
+    uint32_t a0 = DWT_CYCCNT;
+
     power_stop_ex(0);
 
     if (rtc_wake_flag())
@@ -204,7 +245,19 @@ void logger_sleep_cycle(void)
         rtc_clear_wake();
         g_log.total_wakes++;
         g_log.session_wakes++;
-        append_entry(LOG_TYPE_WAKE, g_log.session_wakes);
+
+        if (g_log.temp_mode) {
+            int32_t  t = 0;
+            uint32_t raw = 0U, mv = 0U;
+            if (temp_read(&t, &raw, &mv) == 0) {
+                g_log.last_temp = (uint32_t)t;
+                append_entry(LOG_TYPE_TEMP, (uint32_t)t);
+            } else {
+                append_entry(LOG_TYPE_TEMP, 0xFFFFFFFFU);
+            }
+        } else {
+            append_entry(LOG_TYPE_WAKE, g_log.session_wakes);
+        }
 
         if (g_log.remaining > 0U) {
             g_log.remaining--;
@@ -218,12 +271,13 @@ void logger_sleep_cycle(void)
     }
     else
     {
-        /* UART-пробуждение: хост хочет говорить. Ставим логгер на паузу,
-           гасим таймер и остаёмся бодрствовать. Состояние (remaining, буфер)
-           сохранено; возобновление — повторным LOG_START. */
+        /* UART-пробуждение: хост хочет говорить. Ставим на паузу,
+           гасим таймер и остаёмся бодрствовать (W4-09). */
         g_log.active = 0U;
         rtc_wut_disarm();
     }
+
+    g_log.active_cycles += (uint64_t)(DWT_CYCCNT - a0);
 }
 
 uint32_t logger_dump(uint32_t start, log_entry_t *out, uint32_t max)

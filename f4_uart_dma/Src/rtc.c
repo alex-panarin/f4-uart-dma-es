@@ -333,7 +333,7 @@ int rtc_wut_arm(uint32_t seconds)
     EXTI_RTSR |= (1UL << 22);
     EXTI_IMR  |= (1UL << 22);
     EXTI_PR    = (1UL << 22);
-    NVIC_ISER0 = (1UL << RTC_WKUP_IRQN);
+    NVIC_ISER0 |= (1UL << RTC_WKUP_IRQN);
     return 0;
 }
 

@@ -40,6 +40,10 @@
 #define DRAIN_MS     50U
 #define MS_CYC(n)    ((uint32_t)(n) * (HCLK_HZ / 1000U))
 
+#define USART1_BASE 0x40011000UL
+#define USART1_SR   (*(volatile uint32_t *)(USART1_BASE + 0x00UL))
+#define USART_SR_TC (1UL << 6)
+
 static power_stats_t g_pw;
 static volatile uint32_t g_exti_hits = 0U;
 
@@ -69,12 +73,24 @@ static void drain(void)
 {
     uint32_t t0 = DWT_CYCCNT;
 
+    /* 1. дождаться, пока DMA опустошит очередь */
     while (uart_dma_tx_free() != UART_DMA_TX_SLOTS) {
+        if ((DWT_CYCCNT - t0) > MS_CYC(DRAIN_MS)) {
+            g_pw.drain_timeouts++;
+            return;
+        }
+    }
+
+    /* 2. DMA TC означает «байт записан в DR», а не «байт в проводе».
+          Ждём USART TC — сдвиговый регистр пуст, линия свободна. */
+    while (!(USART1_SR & USART_SR_TC)) {
         if ((DWT_CYCCNT - t0) > MS_CYC(DRAIN_MS)) {
             g_pw.drain_timeouts++;
             break;
         }
     }
+
+    /* 3. SPI тоже должен завершиться */
     while (spi1_busy()) {
         if ((DWT_CYCCNT - t0) > MS_CYC(DRAIN_MS)) {
             g_pw.drain_timeouts++;

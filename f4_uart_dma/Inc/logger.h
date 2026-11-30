@@ -56,6 +56,16 @@ uint32_t logger_total_wakes(void);
 uint32_t logger_flushes(void);
 uint32_t logger_overflow(void);
 uint32_t logger_full(void);
+uint32_t logger_init_fail_sector(void);
+uint32_t logger_init_rc(void);
+
+/* Режим регистратора: по RTC-пробуждению писать TEMP, а не WAKE. */
+void     logger_start_temp(uint32_t period, uint32_t count);
+uint32_t logger_temp_mode(void);
+uint32_t logger_last_temp(void);
+uint32_t logger_active_ms(void);
+uint32_t logger_period(void);
+uint32_t logger_remaining(void);
 
 /* Выгрузка до 16 записей начиная с логического индекса start.
  * Возвращает число заполненных записей. */

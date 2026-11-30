@@ -23,6 +23,10 @@
 #include "adc.h"
 #include "temp.h"
 
+#define CMD_MON_START  0x60U
+#define CMD_MON_STOP   0x61U
+#define CMD_MON_STATUS 0x62U
+
 #define CMD_TEMP_READ  0x57U
 #define CMD_TEMP_CAL1  0x58U
 #define CMD_TEMP_CAL2  0x59U
@@ -612,8 +616,12 @@ static void handle_rtc_stats(void)
 
 static void handle_log_init(void)
 {
-    uint8_t st = (logger_log_init() == 0) ? 0U : 1U;
-    reply_buf(CMD_LOG_INIT | 0x80U, &st, 1U);
+    int rc = logger_log_init();
+    uint8_t b[12];
+    wr_u32(&b[0], (rc == 0) ? 0U : 1U);
+    wr_u32(&b[4], logger_init_fail_sector());
+    wr_u32(&b[8], logger_init_rc());
+    reply_buf(CMD_LOG_INIT | 0x80U, b, sizeof(b));
 }
 
 static void handle_log_start(const uint8_t *p, uint16_t len)
@@ -880,6 +888,65 @@ static void handle_temp_log(void)
     reply_temp(t, raw, mv, (rc == 0) ? 0U : 1U);
 }
 
+static void handle_mon_start(const uint8_t *p, uint16_t len)
+{
+    uint32_t reason = 0U;
+    uint32_t period = 0U;
+    uint32_t count  = 0U;
+
+    if (len < 8U) {
+        reason = 1U;                    /* короткий кадр */
+    } else {
+        period = rd_u32(p);
+        count  = rd_u32(p + 4);
+        if (period < 1U) {
+            reason = 2U;
+        } else if ((count < 1U) || (count > 10000U)) {
+            reason = 3U;
+        } else {
+            if (sw_is_auto()) {
+                sw_disarm();
+            }
+            adc_sample_stop();
+            logger_start_temp(period, count);
+            reason = 0U;
+        }
+    }
+
+    uint8_t b[16];
+    wr_u32(&b[0],  reason);
+    wr_u32(&b[4],  len);
+    wr_u32(&b[8],  period);
+    wr_u32(&b[12], count);
+    reply_buf(CMD_MON_START | 0x80U, b, sizeof(b));
+}
+
+static void handle_mon_stop(void)
+{
+    logger_stop();
+    uint8_t st = 0U;
+    reply_buf(CMD_MON_STOP | 0x80U, &st, 1U);
+}
+
+static void handle_mon_status(void)
+{
+    uint8_t b[52];
+    wr_u32(&b[0],  logger_is_active());
+    wr_u32(&b[4],  logger_committed());
+    wr_u32(&b[8],  logger_pending());
+    wr_u32(&b[12], logger_flash_addr());
+    wr_u32(&b[16], logger_total_wakes());
+    wr_u32(&b[20], logger_flushes());
+    wr_u32(&b[24], logger_overflow());
+    wr_u32(&b[28], logger_full());
+    wr_u32(&b[32], logger_temp_mode());
+    wr_u32(&b[36], logger_last_temp());
+    wr_u32(&b[40], logger_active_ms());
+    wr_u32(&b[44], logger_remaining());
+    wr_u32(&b[48], logger_period());
+    reply_buf(CMD_MON_STATUS | 0x80U, b, sizeof(b));
+}
+
 static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
 {
    switch (v->cmd)
@@ -932,14 +999,17 @@ static void dispatch_frame(const frame_view_t *v, const uint8_t *pl)
 	case CMD_ADC_CAL:   handle_adc_cal(pl, v->len);  	break;
 	case CMD_ADC_STATS: handle_adc_stats();          	break;
     case CMD_ADC_SAMPLE_START: handle_adc_sample_start(pl, v->len); break;
-    case CMD_ADC_SAMPLE_STOP:  handle_adc_sample_stop();            break;
-    case CMD_ADC_SAMPLE_GET:   handle_adc_sample_get();             break;
-    case CMD_ADC_SAMPLE_PROBE: handle_adc_sample_probe(); break;
-    case CMD_TEMP_READ:  handle_temp_read(); break;
+    case CMD_ADC_SAMPLE_STOP:  handle_adc_sample_stop(); 	break;
+    case CMD_ADC_SAMPLE_GET:   handle_adc_sample_get();  	break;
+    case CMD_ADC_SAMPLE_PROBE: handle_adc_sample_probe();	break;
+    case CMD_TEMP_READ:  handle_temp_read(); 				break;
     case CMD_TEMP_CAL1:  handle_temp_cal(CMD_TEMP_CAL1, pl, v->len); break;
     case CMD_TEMP_CAL2:  handle_temp_cal(CMD_TEMP_CAL2, pl, v->len); break;
-    case CMD_TEMP_STATS: handle_temp_stats(); break;
-    case CMD_TEMP_LOG:   handle_temp_log(); break;
+    case CMD_TEMP_STATS: handle_temp_stats(); 			break;
+    case CMD_TEMP_LOG:   handle_temp_log(); 			break;
+    case CMD_MON_START:  handle_mon_start(pl, v->len); 	break;
+    case CMD_MON_STOP:   handle_mon_stop();            	break;
+    case CMD_MON_STATUS: handle_mon_status();          	break;
 	default:
 		reply_buf((uint8_t)(v->cmd | 0x80U), (const uint8_t *)0, 0U);
 		break;
